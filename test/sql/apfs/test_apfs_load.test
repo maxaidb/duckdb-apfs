@@ -1,0 +1,42 @@
+# name: test/sql/apfs/test_apfs_load.test
+# description: Test APFS extension loading and function registration
+# group: [apfs]
+
+require apfs
+
+statement ok
+pragma enable_verification
+
+# Verify extension is loaded
+query I
+SELECT COUNT(*) FROM duckdb_extensions() WHERE extension_name = 'apfs' AND loaded = true
+----
+1
+
+# Verify apfs_scan function is registered and callable with correct schema
+query TTTITTTTTTI
+SELECT * FROM apfs_scan('__TEST_DIR__', 'fts') LIMIT 0
+----
+
+# Verify apfs_search function is registered and callable with correct schema
+query TTTITTTTTTI
+SELECT * FROM apfs_search('nonexistent_file_xyz_12345') LIMIT 0
+----
+
+# Verify column names of apfs_scan
+query I
+SELECT COUNT(*) FROM (
+    SELECT path, name, extension, size, file_type, modified_at, created_at, accessed_at, permissions, owner, depth
+    FROM apfs_scan('__TEST_DIR__', 'fts') LIMIT 0
+)
+----
+0
+
+# Verify column names of apfs_search
+query I
+SELECT COUNT(*) FROM (
+    SELECT path, name, extension, size, file_type, modified_at, created_at, accessed_at, permissions, owner, depth
+    FROM apfs_search('nonexistent_file_xyz_12345') LIMIT 0
+)
+----
+0

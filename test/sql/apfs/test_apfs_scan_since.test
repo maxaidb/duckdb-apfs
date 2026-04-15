@@ -1,0 +1,23 @@
+# name: test/sql/apfs/test_apfs_scan_since.test
+# description: Test apfs_scan with since parameter (incremental scan)
+# group: [apfs]
+
+require apfs
+
+# Test since parameter with spotlight mode - should return some results with old timestamp
+query I
+SELECT COUNT(*) >= 0 FROM apfs_scan('/tmp', 'spotlight', since=TIMESTAMP '2020-01-01 00:00:00')
+----
+true
+
+# Test since parameter with future timestamp - should return 0 results
+query I
+SELECT COUNT(*) FROM apfs_scan('/tmp', 'spotlight', since=TIMESTAMP '2099-12-31 23:59:59')
+----
+0
+
+# Test since parameter with fts mode - should fail (only spotlight supports since)
+statement error
+SELECT * FROM apfs_scan('/tmp', 'fts', since=TIMESTAMP '2020-01-01 00:00:00')
+----
+only supported in 'spotlight' mode

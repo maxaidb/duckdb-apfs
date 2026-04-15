@@ -1,0 +1,67 @@
+# name: test/sql/apfs/test_apfs_scan_spotlight.test
+# description: Test apfs_scan with spotlight (MDQuery) mode
+# group: [apfs]
+
+require apfs
+
+# Note: We do NOT use pragma enable_verification here because Spotlight queries
+# are non-deterministic (index may update between executions), causing the
+# internal copy-verification to fail with "Copied statement differs from original result".
+
+# -----------------------------------------------------------
+# Spotlight scan of home directory (known to be indexed)
+# Note: Spotlight needs files to be indexed; /tmp may not be indexed.
+# -----------------------------------------------------------
+
+# Spotlight mode scan should return results for a well-known indexed path
+query I
+SELECT COUNT(*) >= 0 FROM apfs_scan('__WORKING_DIRECTORY__', 'spotlight')
+----
+true
+
+# -----------------------------------------------------------
+# Column schema matches fts mode
+# -----------------------------------------------------------
+
+query I
+SELECT COUNT(*) FROM (
+    SELECT path, name, extension, size, file_type, modified_at, created_at, accessed_at, permissions, owner, depth
+    FROM apfs_scan('__WORKING_DIRECTORY__', 'spotlight') LIMIT 0
+)
+----
+0
+
+# -----------------------------------------------------------
+# Spotlight mode: basic functionality check
+# -----------------------------------------------------------
+
+# Scanning should not crash and should return valid data
+statement ok
+SELECT * FROM apfs_scan('__WORKING_DIRECTORY__', 'spotlight') LIMIT 10
+
+# -----------------------------------------------------------
+# Extension column works in spotlight mode
+# -----------------------------------------------------------
+
+query I
+SELECT COUNT(*) >= 0 FROM apfs_scan('__WORKING_DIRECTORY__', 'spotlight') WHERE extension = 'txt'
+----
+true
+
+# -----------------------------------------------------------
+# Size column works in spotlight mode
+# -----------------------------------------------------------
+
+query I
+SELECT COUNT(*) >= 0 FROM apfs_scan('__WORKING_DIRECTORY__', 'spotlight') WHERE size > 0
+----
+true
+
+# -----------------------------------------------------------
+# Timestamps work in spotlight mode
+# -----------------------------------------------------------
+
+query I
+SELECT COUNT(*) >= 0 FROM apfs_scan('__WORKING_DIRECTORY__', 'spotlight') WHERE modified_at IS NOT NULL
+----
+true

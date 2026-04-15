@@ -1,0 +1,64 @@
+# name: test/sql/apfs/test_apfs_errors.test
+# description: Test APFS extension error handling
+# group: [apfs]
+
+require apfs
+
+# -----------------------------------------------------------
+# apfs_scan: invalid path
+# -----------------------------------------------------------
+
+statement error
+SELECT * FROM apfs_scan('/nonexistent/path/that/should/not/exist/xyz123', 'fts')
+----
+does not exist
+
+# -----------------------------------------------------------
+# apfs_scan: invalid mode
+# -----------------------------------------------------------
+
+statement error
+SELECT * FROM apfs_scan('__TEST_DIR__', 'invalid_mode')
+----
+Invalid mode
+
+# -----------------------------------------------------------
+# apfs_scan: missing required path argument
+# -----------------------------------------------------------
+
+statement error
+SELECT * FROM apfs_scan()
+----
+
+# -----------------------------------------------------------
+# apfs_search: empty keyword
+# -----------------------------------------------------------
+
+# Empty search should either return empty results or an error
+# (implementation decides; test ensures no crash)
+statement ok
+SELECT COUNT(*) FROM apfs_search('')
+
+# -----------------------------------------------------------
+# apfs_scan: path is a file, not a directory (fts mode)
+# -----------------------------------------------------------
+
+statement ok
+COPY (SELECT 'test') TO '__TEST_DIR__/single_file.txt' (FORMAT CSV, HEADER false, QUOTE '')
+
+# Scanning a file path instead of directory should return error or just that file
+# At minimum, should not crash
+statement ok
+SELECT COUNT(*) FROM apfs_scan('__TEST_DIR__/single_file.txt', 'fts')
+
+# -----------------------------------------------------------
+# Type errors: wrong argument types
+# -----------------------------------------------------------
+
+statement error
+SELECT * FROM apfs_scan(123, 'fts')
+----
+
+statement error
+SELECT * FROM apfs_search(123)
+----

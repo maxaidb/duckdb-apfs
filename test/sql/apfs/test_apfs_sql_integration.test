@@ -1,0 +1,130 @@
+# name: test/sql/apfs/test_apfs_sql_integration.test
+# description: Test APFS scan results with SQL analysis operations
+# group: [apfs]
+
+require apfs
+
+statement ok
+pragma enable_verification
+
+# -----------------------------------------------------------
+# Setup: create test files with known structure
+# -----------------------------------------------------------
+
+statement ok
+COPY (SELECT 'aaaa') TO '__TEST_DIR__/doc1.pdf' (FORMAT CSV, HEADER false, QUOTE '')
+
+statement ok
+COPY (SELECT 'bb') TO '__TEST_DIR__/doc2.pdf' (FORMAT CSV, HEADER false, QUOTE '')
+
+statement ok
+COPY (SELECT 'ccc') TO '__TEST_DIR__/image.png' (FORMAT CSV, HEADER false, QUOTE '')
+
+statement ok
+COPY (SELECT 'dddddd') TO '__TEST_DIR__/code.cpp' (FORMAT CSV, HEADER false, QUOTE '')
+
+statement ok
+COPY (SELECT 'ee') TO '__TEST_DIR__/readme.md' (FORMAT CSV, HEADER false, QUOTE '')
+
+# -----------------------------------------------------------
+# Store scan results into a table
+# -----------------------------------------------------------
+
+statement ok
+CREATE TABLE files AS SELECT * FROM apfs_scan('__TEST_DIR__', 'fts')
+
+# Verify we got all files
+query I
+SELECT COUNT(*) >= 5 FROM files WHERE file_type = 'file'
+----
+true
+
+# -----------------------------------------------------------
+# GROUP BY extension
+# -----------------------------------------------------------
+
+query I
+SELECT COUNT(DISTINCT extension) >= 3 FROM files WHERE file_type = 'file'
+----
+true
+
+query I
+SELECT COUNT(*) FROM files WHERE extension = 'pdf'
+----
+2
+
+# -----------------------------------------------------------
+# ORDER BY size
+# -----------------------------------------------------------
+
+# Ordering should work without errors
+statement ok
+SELECT name, size FROM files WHERE file_type = 'file' ORDER BY size DESC
+
+# -----------------------------------------------------------
+# WHERE + aggregation
+# -----------------------------------------------------------
+
+query I
+SELECT SUM(size) > 0 FROM files WHERE extension = 'pdf'
+----
+true
+
+# -----------------------------------------------------------
+# CREATE OR REPLACE TABLE (refresh pattern)
+# -----------------------------------------------------------
+
+statement ok
+CREATE OR REPLACE TABLE files AS SELECT * FROM apfs_scan('__TEST_DIR__', 'fts')
+
+query I
+SELECT COUNT(*) >= 5 FROM files WHERE file_type = 'file'
+----
+true
+
+# -----------------------------------------------------------
+# Complex query: extension stats
+# -----------------------------------------------------------
+
+query I
+SELECT COUNT(*) > 0 FROM (
+    SELECT extension, COUNT(*) as cnt, SUM(size) as total_size
+    FROM files
+    WHERE file_type = 'file'
+    GROUP BY extension
+    ORDER BY total_size DESC
+)
+----
+true
+
+# -----------------------------------------------------------
+# HAVING clause
+# -----------------------------------------------------------
+
+query I
+SELECT COUNT(*) FROM (
+    SELECT extension, COUNT(*) as cnt
+    FROM files
+    WHERE file_type = 'file'
+    GROUP BY extension
+    HAVING COUNT(*) >= 2
+)
+----
+1
+
+# -----------------------------------------------------------
+# Subquery
+# -----------------------------------------------------------
+
+query I
+SELECT COUNT(*) > 0 FROM files
+WHERE extension IN (SELECT extension FROM files GROUP BY extension HAVING COUNT(*) >= 2)
+----
+true
+
+# -----------------------------------------------------------
+# Cleanup
+# -----------------------------------------------------------
+
+statement ok
+DROP TABLE files

@@ -1,0 +1,41 @@
+# name: test/sql/apfs/test_apfs_has_changes.test
+# description: Test apfs_has_changes scalar function
+# group: [apfs]
+
+require apfs
+
+# Test return type is BOOLEAN
+query I
+SELECT typeof(apfs_has_changes('/tmp', TIMESTAMP '2020-01-01 00:00:00'))
+----
+BOOLEAN
+
+# Test with a future timestamp — no changes should exist after future date
+# This works regardless of Spotlight indexing status
+query I
+SELECT apfs_has_changes('/tmp', TIMESTAMP '2099-12-31 23:59:59')
+----
+false
+
+# Test with NULL arguments — should return NULL
+query I
+SELECT apfs_has_changes(NULL, TIMESTAMP '2020-01-01 00:00:00')
+----
+NULL
+
+query I
+SELECT apfs_has_changes('/tmp', NULL)
+----
+NULL
+
+# Test that result is boolean (not NULL) for valid non-NULL arguments
+query I
+SELECT apfs_has_changes('/tmp', TIMESTAMP '2020-01-01 00:00:00') IS NOT NULL
+----
+true
+
+# Test function works in expressions
+query I
+SELECT CASE WHEN apfs_has_changes('/tmp', TIMESTAMP '2020-01-01') THEN 'changed' ELSE 'unchanged' END IS NOT NULL
+----
+true

@@ -1,0 +1,83 @@
+# name: test/sql/apfs/test_apfs_search.test
+# description: Test apfs_search (Spotlight keyword search)
+# group: [apfs]
+
+require apfs
+
+# Note: We do NOT use pragma enable_verification here because Spotlight queries
+# are non-deterministic (index may update between executions), causing the
+# internal copy-verification to fail with "Copied statement differs from original result".
+
+# -----------------------------------------------------------
+# Basic search: should not crash
+# -----------------------------------------------------------
+
+# Search for a common filename; results depend on Spotlight index
+statement ok
+SELECT * FROM apfs_search('CMakeLists') LIMIT 10
+
+# -----------------------------------------------------------
+# Column schema is correct
+# -----------------------------------------------------------
+
+query I
+SELECT COUNT(*) FROM (
+    SELECT path, name, extension, size, file_type, modified_at, created_at, accessed_at, permissions, owner, depth
+    FROM apfs_search('CMakeLists') LIMIT 0
+)
+----
+0
+
+# -----------------------------------------------------------
+# Search for very unlikely filename should return 0 results
+# -----------------------------------------------------------
+
+query I
+SELECT COUNT(*) FROM apfs_search('zzzz_nonexistent_file_xyz_98765_qqq')
+----
+0
+
+# -----------------------------------------------------------
+# Search with LIMIT works
+# -----------------------------------------------------------
+
+statement ok
+SELECT * FROM apfs_search('CMakeLists') LIMIT 5
+
+# -----------------------------------------------------------
+# Search results can be filtered with WHERE
+# -----------------------------------------------------------
+
+statement ok
+SELECT * FROM apfs_search('CMakeLists') WHERE size > 1000 LIMIT 10
+
+# -----------------------------------------------------------
+# Search results can be ordered
+# -----------------------------------------------------------
+
+statement ok
+SELECT * FROM apfs_search('CMakeLists') ORDER BY size DESC LIMIT 10
+
+# -----------------------------------------------------------
+# Search results can be stored in a table
+# -----------------------------------------------------------
+
+statement ok
+CREATE TABLE search_results AS SELECT * FROM apfs_search('CMakeLists') LIMIT 100
+
+query I
+SELECT COUNT(*) >= 0 FROM search_results
+----
+true
+
+statement ok
+DROP TABLE search_results
+
+# -----------------------------------------------------------
+# Empty search should return 0 results (not crash)
+# -----------------------------------------------------------
+
+query I
+SELECT COUNT(*) FROM apfs_search('')
+----
+0

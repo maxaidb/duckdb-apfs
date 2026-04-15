@@ -1,0 +1,124 @@
+# name: test/sql/apfs/test_apfs_scan_fts.test
+# description: Test apfs_scan with fts (POSIX file tree walk) mode
+# group: [apfs]
+
+require apfs
+
+statement ok
+pragma enable_verification
+
+# -----------------------------------------------------------
+# Setup: create known file structure in test temp directory
+# -----------------------------------------------------------
+
+statement ok
+COPY (SELECT 'hello world') TO '__TEST_DIR__/test_file_a.txt' (FORMAT CSV, HEADER false, QUOTE '')
+
+statement ok
+COPY (SELECT 'some,csv,data') TO '__TEST_DIR__/test_file_b.csv' (FORMAT CSV, HEADER false, QUOTE '')
+
+statement ok
+COPY (SELECT '{"key":"val"}') TO '__TEST_DIR__/test_file_c.json' (FORMAT CSV, HEADER false, QUOTE '')
+
+# -----------------------------------------------------------
+# Basic scan: should find files we just created
+# -----------------------------------------------------------
+
+query I
+SELECT COUNT(*) >= 3 FROM apfs_scan('__TEST_DIR__', 'fts')
+----
+true
+
+# Verify specific file exists in results
+query I
+SELECT COUNT(*) FROM apfs_scan('__TEST_DIR__', 'fts') WHERE name = 'test_file_a.txt'
+----
+1
+
+query I
+SELECT COUNT(*) FROM apfs_scan('__TEST_DIR__', 'fts') WHERE name = 'test_file_b.csv'
+----
+1
+
+# -----------------------------------------------------------
+# Column values correctness
+# -----------------------------------------------------------
+
+# Check extension parsing
+query T
+SELECT extension FROM apfs_scan('__TEST_DIR__', 'fts') WHERE name = 'test_file_a.txt'
+----
+txt
+
+query T
+SELECT extension FROM apfs_scan('__TEST_DIR__', 'fts') WHERE name = 'test_file_b.csv'
+----
+csv
+
+query T
+SELECT extension FROM apfs_scan('__TEST_DIR__', 'fts') WHERE name = 'test_file_c.json'
+----
+json
+
+# Check file_type
+query T
+SELECT file_type FROM apfs_scan('__TEST_DIR__', 'fts') WHERE name = 'test_file_a.txt'
+----
+file
+
+# Check size is positive for files
+query I
+SELECT size > 0 FROM apfs_scan('__TEST_DIR__', 'fts') WHERE name = 'test_file_a.txt'
+----
+true
+
+# Check timestamps are not NULL
+query I
+SELECT modified_at IS NOT NULL FROM apfs_scan('__TEST_DIR__', 'fts') WHERE name = 'test_file_a.txt'
+----
+true
+
+query I
+SELECT created_at IS NOT NULL FROM apfs_scan('__TEST_DIR__', 'fts') WHERE name = 'test_file_a.txt'
+----
+true
+
+# Check permissions is not NULL in fts mode
+query I
+SELECT permissions IS NOT NULL FROM apfs_scan('__TEST_DIR__', 'fts') WHERE name = 'test_file_a.txt'
+----
+true
+
+# Check owner is not NULL in fts mode
+query I
+SELECT owner IS NOT NULL FROM apfs_scan('__TEST_DIR__', 'fts') WHERE name = 'test_file_a.txt'
+----
+true
+
+# -----------------------------------------------------------
+# Depth column
+# -----------------------------------------------------------
+
+# Files at root of scanned dir should have depth 0
+query I
+SELECT depth FROM apfs_scan('__TEST_DIR__', 'fts') WHERE name = 'test_file_a.txt'
+----
+0
+
+# -----------------------------------------------------------
+# Path column: should contain full path
+# -----------------------------------------------------------
+
+query I
+SELECT path LIKE '%test_file_a.txt' FROM apfs_scan('__TEST_DIR__', 'fts') WHERE name = 'test_file_a.txt'
+----
+true
+
+# -----------------------------------------------------------
+# Default mode (fts) — mode parameter optional
+# -----------------------------------------------------------
+
+query I
+SELECT COUNT(*) >= 3 FROM apfs_scan('__TEST_DIR__')
+----
+true
