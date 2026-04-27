@@ -34,7 +34,7 @@ static void ApfsHasChangesFunction(DataChunk &args, ExpressionState &state, Vect
 
 	auto path_data = UnifiedVectorFormat::GetData<string_t>(path_format);
 	auto since_data = UnifiedVectorFormat::GetData<timestamp_t>(since_format);
-	auto result_data = FlatVector::GetData<bool>(result);
+	auto result_data = FlatVector::GetDataMutable<bool>(result);
 	auto &result_validity = FlatVector::Validity(result);
 
 	for (idx_t i = 0; i < args.size(); i++) {

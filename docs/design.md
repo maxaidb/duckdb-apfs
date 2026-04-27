@@ -2,7 +2,7 @@
 
 ## 0. 开发状态总览
 
-> **最后更新：2026-03-08**
+> **最后更新：2026-04-27**
 
 ### 功能完成状态
 
@@ -13,10 +13,11 @@
 | | `apfs_scan(path, 'spotlight')` — Spotlight 索引扫描 | ✅ 已完成 | 秒级全盘扫描，利用 macOS mds 索引 |
 | | `apfs_search(keyword)` — Spotlight 快速搜索 | ✅ 已完成 | 实时搜索，支持通配符 |
 | | CMake 构建集成 (静态+动态) | ✅ 已完成 | `build_static_extension` + `build_loadable_extension` |
-| | sqllogictest 测试 (6个) | ✅ 已完成 | load/fts/spotlight/search/errors/sql_integration |
+| | sqllogictest 测试 (8个) | ✅ 已完成 | load/fts/spotlight/search/errors/sql_integration/has_changes/scan_since |
 | | `apfs_image(path)` — APFS 镜像离线解析 | ⬜ 未开始 | Phase 2，设计已完成 |
-| | `apfs_has_changes(path, since)` — 变更检测标量函数 | ⬜ 未开始 | 基于 Spotlight 索引检测目录变更 |
-| | `apfs_scan(path, mode, since=...)` — 增量扫描参数 | ⬜ 未开始 | 只返回指定时间后变更的文件 |
+| | `apfs_has_changes(path, since)` — 变更检测标量函数 | ✅ 已完成 | 基于 Spotlight 索引检测目录变更 |
+| | `apfs_scan(path, mode, since=...)` — 增量扫描参数 | ✅ 已完成 | 只返回指定时间后变更的文件 |
+| | `apfs_utils` — 工具函数（UTF-8 清洗、权限、扩展名） | ✅ 已完成 | 独立工具模块 |
 | **Web UI (Go 后端)** | | | |
 | | HTTP API（search/browse/scan/refresh/stats/files/open） | ✅ 已完成 | 7 个 API 端点 |
 | | 持久化 DuckDB 数据库索引 | ✅ 已完成 | `~/.apfs-scanner/files.duckdb` |
@@ -36,16 +37,17 @@
 | | 技术设计文档 (design.md) | ✅ 已完成 | 本文档 |
 | | 构建指南 (build-guide.md) | ✅ 已完成 | |
 | | README.md | ✅ 已完成 | |
-| **待开发（Phase 1.5：变更检测）** | | | |
-| | `apfs_has_changes()` 标量函数 | ⬜ 未开始 | 轻量变更检测，纯 SQL 无需后台进程 |
-| | `apfs_scan` 增量参数 `since` | ⬜ 未开始 | 增量扫描，毫秒级更新 |
+| **已完成（Phase 1.5：变更检测）** | | | |
+| | `apfs_has_changes()` 标量函数 | ✅ 已完成 | 轻量变更检测，纯 SQL 无需后台进程 |
+| | `apfs_scan` 增量参数 `since` | ✅ 已完成 | 增量扫描，毫秒级更新 |
+| | Out-of-tree 扩展独立仓库迁移 | ✅ 已完成 | 已迁移为独立仓库 duckdb-apfs |
 | **待开发（Phase 2+）** | | | |
 | | APFS 镜像解析 (`apfs_image`) | ⬜ 未开始 | 详见 §5.3 |
 | | 加密卷支持 (FileVault) | ⬜ 未开始 | Phase 3 |
 | | APFS 快照读取 | ⬜ 未开始 | Phase 3 |
 | | 文件内容搜索 (全文检索) | ⬜ 未开始 | Phase 3 |
 | | 文件哈希计算 (md5/sha256) | ⬜ 未开始 | Phase 3 |
-| | Out-of-tree 扩展独立仓库迁移 | ⬜ 未开始 | 见 §15 仓库结构规划 |
+| | Out-of-tree 扩展独立仓库迁移 | ✅ 已完成 | 已迁移为独立仓库 duckdb-apfs |
 
 ## 1. 项目概述
 
@@ -183,10 +185,10 @@ Web UI 是一个独立项目，通过 DuckDB Python API 加载扩展，提供浏
 
 | 组件 | 性质 | 依赖关系 |
 |------|------|---------|
-| **DuckDB 扩展** (`extension/apfs/`) | 核心，独立运行 | 仅依赖 DuckDB 和 macOS SDK |
-| **Web UI** (`apfs/ui/`) | 可选，独立项目 | 依赖已编译的 DuckDB + apfs 扩展 |
+| **DuckDB 扩展** (`src/`) | 核心，独立运行 | 仅依赖 DuckDB 和 macOS SDK |
+| **Web UI**（独立项目） | 可选，独立项目 | 依赖已编译的 DuckDB + apfs 扩展 |
 
-> 用户可以**只编译和使用插件**，完全不需要 Python 或 Web UI。Web UI 只是提供了一个更友好的操作界面。
+> 用户可以**只编译和使用插件**，完全不需要 Web UI。Web UI 只是提供了一个更友好的操作界面。
 
 ### 2.4 功能模块划分
 
@@ -875,10 +877,13 @@ void ApfsScanFunction(ClientContext &context, TableFunctionInput &data_p, DataCh
 ### 6.4 CMake 集成
 
 ```cmake
-# extension/apfs/CMakeLists.txt
-cmake_minimum_required(VERSION 3.5)
-set(EXTENSION_NAME apfs)
-set(EXTENSION_SOURCES apfs_extension.cpp apfs_fts_scanner.cpp apfs_spotlight_scanner.cpp)
+# CMakeLists.txt (项目根目录)
+set(EXTENSION_SOURCES
+    src/apfs_extension.cpp
+    src/apfs_fts_scanner.cpp
+    src/apfs_spotlight_scanner.cpp
+    src/apfs_has_changes.cpp
+    src/apfs_utils.cpp)
 
 build_static_extension(${TARGET_NAME} ${EXTENSION_SOURCES})
 build_loadable_extension(${TARGET_NAME} "" ${EXTENSION_SOURCES})
@@ -1087,50 +1092,55 @@ builds := []string{"release", "debug"}  // release 优先！
 
 ## 10. 目录结构
 
+项目已迁移为 Out-of-tree 独立仓库，基于 [duckdb/extension-template](https://github.com/duckdb/extension-template) 模板：
+
 ```
-duckdb/
+duckdb-apfs/                               # 独立 Git 仓库
+├── src/                                   # ===== 核心：DuckDB C++ 扩展源码 =====
+│   ├── apfs_extension.cpp                 # 扩展入口 + 函数注册
+│   ├── apfs_fts_scanner.cpp               # fts(3) 目录遍历引擎
+│   ├── apfs_spotlight_scanner.cpp         # Spotlight MDQuery 引擎 + apfs_search
+│   ├── apfs_has_changes.cpp               # 变更检测标量函数
+│   ├── apfs_utils.cpp                     # 工具函数（UTF-8 清洗、权限、扩展名）
+│   └── include/                           # 头文件
+│       ├── apfs_extension.hpp             # 扩展类定义
+│       ├── apfs_fts_scanner.hpp           # fts 扫描器接口
+│       ├── apfs_spotlight_scanner.hpp     # Spotlight 扫描器接口
+│       ├── apfs_has_changes.hpp           # 变更检测接口
+│       └── apfs_utils.hpp                 # 工具函数接口
 │
-├── extension/
-│   ├── apfs/                              # ===== 核心：DuckDB C++ 扩展 =====
-│   │   ├── CMakeLists.txt                 # 构建配置
-│   │   ├── include/
-│   │   │   └── apfs_extension.hpp         # 扩展类头文件
-│   │   ├── apfs_extension.cpp             # 扩展入口 + 函数注册
-│   │   ├── apfs_fts_scanner.hpp           # fts 扫描器头文件
-│   │   ├── apfs_fts_scanner.cpp           # fts 扫描器实现
-│   │   ├── apfs_spotlight_scanner.hpp     # Spotlight 扫描器头文件
-│   │   ├── apfs_spotlight_scanner.cpp     # Spotlight 扫描器实现
-│   │   ├── apfs_image_parser.hpp          # [Phase 2] APFS 镜像解析器头文件
-│   │   └── apfs_image_parser.cpp          # [Phase 2] APFS 镜像解析器实现
-│   └── extension_config_local.cmake       # 本地扩展注册
-│
-├── test/sql/apfs/                         # ===== 自动化测试（sqllogictest） =====
+├── test/sql/apfs/                         # ===== 自动化测试（sqllogictest）8 个 =====
 │   ├── test_apfs_load.test                # 扩展加载和函数注册
 │   ├── test_apfs_scan_fts.test            # fts 模式扫描功能
 │   ├── test_apfs_scan_spotlight.test      # spotlight 模式扫描功能
 │   ├── test_apfs_search.test              # 关键词搜索功能
 │   ├── test_apfs_errors.test              # 错误处理
-│   └── test_apfs_sql_integration.test     # SQL 分析集成
+│   ├── test_apfs_sql_integration.test     # SQL 分析集成
+│   ├── test_apfs_has_changes.test         # 变更检测函数
+│   └── test_apfs_scan_since.test          # 增量扫描 since 参数
 │
-└── apfs/                                  # ===== 独立辅助：文档 + Web UI =====
-    ├── docs/                              # 项目文档
-    │   ├── README.md                      # 项目总览
-    │   ├── design.md                      # 技术设计（本文档）
-    │   └── build-guide.md                 # 构建指南
-    └── ui/                                # 独立的 Web UI 项目（不是插件的一部分）
-        ├── server.py                      # FastAPI 后端（加载 apfs 扩展提供 HTTP API）
-        ├── index.html                     # Web UI 搜索界面
-        └── requirements.txt               # Python 依赖
+├── docs/                                  # 项目文档
+│   ├── README.md                          # 项目总览（中文）
+│   ├── design.md                          # 技术设计（本文档）
+│   └── build-guide.md                     # 构建指南
+│
+├── duckdb/                                # DuckDB 源码（git submodule）
+├── extension-ci-tools/                    # DuckDB CI 工具链（git submodule）
+├── CMakeLists.txt                         # 扩展构建配置
+├── Makefile                               # 快捷编译命令（引用 extension-ci-tools）
+├── extension_config.cmake                 # DuckDB 扩展注册
+├── vcpkg.json                             # 依赖管理
+└── README.md                              # 项目说明（英文）
 ```
 
-> **注意**：`extension/apfs/` 是 DuckDB 扩展代码，随 DuckDB 一起编译。`apfs/ui/` 是独立的 Web 项目，依赖已编译好的 DuckDB + apfs 扩展，但**不参与扩展编译**，两者没有代码依赖关系。
+> **说明**：项目已完成 Out-of-tree 迁移，是一个独立的 Git 仓库。`duckdb/` 和 `extension-ci-tools/` 作为 git submodule 引入。编译时通过 `extension_config.cmake` 注册扩展，由 extension-ci-tools 的 Makefile 驱动构建。
 
 ## 11. 技术栈总览
 
 ### 核心扩展（独立运行，无外部依赖）
 
 | 组件 | 技术选型 | 版本要求 |
-|------|---------|---------|
+|------|---------|----------|
 | DuckDB 扩展 | C++11, Extension Framework | DuckDB main 分支 |
 | 全量扫描 (精确) | POSIX fts(3) | macOS 10.0+ |
 | 快速扫描 (索引) | CoreFoundation MDQuery API | macOS 10.4+ |
@@ -1140,32 +1150,32 @@ duckdb/
 ### 可选 Web UI（独立项目）
 
 | 组件 | 技术选型 | 版本要求 |
-|------|---------|---------|
-| 后端服务 | Python 3, FastAPI, uvicorn | Python 3.8+ |
-| DuckDB 绑定 | duckdb Python package | 最新版 |
-| 前端 | HTML5 + Tailwind CSS + Vanilla JS | 现代浏览器 |
+|------|---------|----------|
+| 后端服务 | Go 1.21+（单二进制部署） | Go 1.21+ |
+| DuckDB 调用 | 通过 os/exec 调用 DuckDB CLI 子进程 | - |
+| 前端 | HTML5 + Tailwind CSS + Vanilla JS（嵌入 embed.FS） | 现代浏览器 |
 
 ## 12. Web UI 数据流（可选，独立于插件）
 
-Web UI 是一个独立项目，通过 DuckDB Python API 加载 apfs 扩展，为用户提供浏览器搜索界面。
+Web UI 是一个独立的 Go 服务，通过 `os/exec` 调用 DuckDB CLI 子进程执行查询，为用户提供浏览器搜索界面。
 
 ```
 用户输入搜索关键词
         │
         ▼
-Web UI (index.html)
+Web UI (index.html，嵌入 embed.FS)
         │  debounce 300ms
         ▼
 GET /api/search?q=keyword&type=file&sort=size&order=desc&limit=100
         │
         ▼
-FastAPI (server.py)
+Go HTTP Server (apfs-scanner)
         │  构建 SQL：
         │  SELECT * FROM apfs_search('keyword')
         │  WHERE file_type = 'file'
         │  ORDER BY size DESC LIMIT 100
         ▼
-DuckDB (In-Memory)
+DuckDB CLI 子进程（带 apfs 扩展）
         │  执行 apfs_search TableFunction
         │  → Spotlight MDQuery
         ▼
@@ -1205,6 +1215,8 @@ make unittest
 | **Spotlight 扫描器** | `test_apfs_scan_spotlight.test` | spotlight 模式扫描、返回列 schema 正确 |
 | **apfs_search** | `test_apfs_search.test` | 关键词搜索、结果包含正确列、空关键词处理 |
 | **错误处理** | `test_apfs_errors.test` | 无效路径、无效模式、参数类型错误 |
+| **变更检测** | `test_apfs_has_changes.test` | 变更检测函数返回值正确性 |
+| **增量扫描** | `test_apfs_scan_since.test` | since 参数增量扫描功能 |
 | **SQL 分析集成** | `test_apfs_sql_integration.test` | 存表后 GROUP BY/ORDER BY/WHERE 等分析查询正确性 |
 
 #### 测试数据策略
@@ -1224,7 +1236,9 @@ test/sql/apfs/
 ├── test_apfs_scan_spotlight.test      # spotlight 模式扫描功能
 ├── test_apfs_search.test              # 关键词搜索功能
 ├── test_apfs_errors.test              # 错误处理
-└── test_apfs_sql_integration.test     # SQL 分析集成
+├── test_apfs_sql_integration.test     # SQL 分析集成
+├── test_apfs_has_changes.test         # 变更检测函数
+└── test_apfs_scan_since.test          # 增量扫描 since 参数
 ```
 
 ### 13.4 验证流程（开发循环）
@@ -1248,10 +1262,10 @@ test/sql/apfs/
 
 ## 14. 后续扩展方向（不在当前 Scope 内）
 
-### Phase 1.5 已设计（变更检测）
+### Phase 1.5 已完成（变更检测）
 - **`apfs_has_changes(path, since)`**：标量函数，基于 Spotlight 索引检测指定目录内是否有文件变更，耗时 50-200ms（详见 §4.5.4）
 - **`apfs_scan` 增量参数 `since`**：只返回指定时间之后有变更的文件，实现毫秒级增量更新（详见 §4.5.4）
-- **设计目标**：让纯 SQL/CLI 用户无需后台进程即可感知文件变更，完全符合 DuckDB 无状态查询模型
+- **已实现**：纯 SQL/CLI 用户无需后台进程即可感知文件变更，完全符合 DuckDB 无状态查询模型
 
 ### Phase 2 已设计（镜像解析相关）
 - **APFS 镜像解析** (`apfs_image`)：解析 `.dmg`/`.raw` 等 APFS 镜像文件，无需挂载直接查询（详见 5.3 节）
@@ -1268,27 +1282,9 @@ test/sql/apfs/
 
 ## 15. 项目结构与仓库规划
 
-### 15.1 当前结构分析
+### 15.1 当前结构（已完成 Out-of-tree 迁移）
 
-当前 apfs 扩展代码放在 DuckDB 主仓库的两个位置：
-
-```
-duckdb/                          ← DuckDB 主仓库（fork 自 duckdb/duckdb）
-├── extension/apfs/              ← C++ 扩展代码（in-tree 方式）
-│   ├── CMakeLists.txt
-│   ├── apfs_extension.cpp
-│   ├── apfs_fts_scanner.cpp
-│   ├── apfs_spotlight_scanner.cpp
-│   └── include/
-└── apfs/                        ← Web UI + 文档（不参与扩展编译）
-    ├── docs/
-    └── ui/go-server/
-```
-
-**问题**：
-1. `extension/apfs/` 作为 in-tree 扩展放在 DuckDB 主仓库中，但 apfs 不是 DuckDB 官方扩展
-2. 如果要给其他人使用，需要附带整个 DuckDB 仓库
-3. `apfs/` 目录是独立的 Web UI 项目，与 DuckDB 编译无关，放在主仓库根目录不规范
+apfs 扩展已完成从 in-tree 到 out-of-tree 的迁移，现为基于 [duckdb/extension-template](https://github.com/duckdb/extension-template) 的独立仓库 `duckdb-apfs`。目录结构详见 §10。
 
 ### 15.2 DuckDB 扩展的两种开发模式
 
@@ -1297,96 +1293,24 @@ duckdb/                          ← DuckDB 主仓库（fork 自 duckdb/duckdb�
 | **In-tree（仓库内）** | `extension/<name>/` | DuckDB 官方核心扩展（parquet、json、icu 等） | 直接提交到 DuckDB 主仓库 |
 | **Out-of-tree（仓库外）** | 独立 Git 仓库 | 第三方扩展、社区扩展、实验性扩展 | 独立仓库，通过 git submodule 引用 DuckDB |
 
-**apfs 属于第三方扩展，应该使用 Out-of-tree 模式。**
+**apfs 属于第三方扩展，已采用 Out-of-tree 模式。**
 
-### 15.3 推荐方案：Out-of-tree 扩展独立仓库
+### 15.3 构建机制说明
 
-基于 [duckdb/extension-template](https://github.com/duckdb/extension-template) 模板，将 apfs 迁移为独立仓库：
+Out-of-tree 模式的构建流程：
 
+1. `Makefile` 引用 `extension-ci-tools/makefiles/duckdb_extension.Makefile`
+2. `extension_config.cmake` 通过 `duckdb_extension_load(apfs SOURCE_DIR ...)` 注册扩展
+3. CMake 以 `duckdb/` 子目录为源目录，自动发现并编译 apfs 扩展
+4. 产物输出到 `build/release/` 或 `build/debug/`
+
+```bash
+# 克隆并编译
+git clone --recurse-submodules https://github.com/<user>/duckdb-apfs.git
+cd duckdb-apfs
+make          # Release 版
+make debug    # Debug 版
 ```
-apfs-extension/                  ← 独立 Git 仓库
-├── .github/workflows/           ← CI/CD（编译、测试、发布）
-├── duckdb/                      ← DuckDB 源码（git submodule）
-├── extension-ci-tools/          ← DuckDB CI 工具链（git submodule）
-├── src/                         ← C++ 扩展源码
-│   ├── apfs_extension.cpp
-│   ├── apfs_fts_scanner.cpp
-│   ├── apfs_spotlight_scanner.cpp
-│   └── include/
-│       ├── apfs_extension.hpp
-│       ├── apfs_fts_scanner.hpp
-│       └── apfs_spotlight_scanner.hpp
-├── test/sql/                    ← sqllogictest 测试文件
-│   └── apfs/
-│       ├── test_apfs_load.test
-│       ├── test_apfs_scan_fts.test
-│       └── ...
-├── ui/                          ← Web UI（Go 后端 + 前端）
-│   └── go-server/
-├── docs/                        ← 文档
-│   ├── design.md
-│   ├── build-guide.md
-│   └── README.md
-├── CMakeLists.txt               ← 扩展构建配置
-├── Makefile                     ← 快捷编译命令
-├── extension_config.cmake       ← DuckDB 扩展注册
-├── vcpkg.json                   ← 依赖管理（如需要）
-└── README.md                    ← 项目说明
-```
-
-### 15.4 迁移步骤（后续执行）
-
-1. **基于模板创建仓库**：
-   ```bash
-   # 使用 DuckDB 官方模板
-   gh repo create apfs-extension --template duckdb/extension-template
-   ```
-
-2. **迁移源码**：
-   ```bash
-   # C++ 扩展代码
-   cp -r extension/apfs/include/* apfs-extension/src/include/
-   cp extension/apfs/*.cpp apfs-extension/src/
-   
-   # 测试文件
-   cp -r test/sql/apfs/* apfs-extension/test/sql/apfs/
-   
-   # Web UI
-   cp -r apfs/ui/* apfs-extension/ui/
-   
-   # 文档
-   cp -r apfs/docs/* apfs-extension/docs/
-   ```
-
-3. **配置 git submodule**：
-   ```bash
-   cd apfs-extension
-   git submodule add https://github.com/duckdb/duckdb.git duckdb
-   git submodule update --init --recursive
-   ```
-
-4. **编译独立扩展**：
-   ```bash
-   cd apfs-extension
-   make                    # 自动使用 submodule 中的 DuckDB 编译
-   ```
-
-5. **从 DuckDB 主仓库清理**：
-   ```bash
-   cd duckdb
-   rm -rf extension/apfs/
-   rm -rf apfs/
-   rm -rf test/sql/apfs/
-   # 从 extension_config_local.cmake 中移除 duckdb_extension_load(apfs)
-   ```
-
-### 15.5 当前开发阶段的临时方案
-
-在迁移到独立仓库之前，**当前的 in-tree 方式是可以正常工作的**，只是不便于分发。临时方案：
-
-- 继续在 DuckDB 主仓库的 fork 中开发
-- 通过 `extension_config_local.cmake` 注册（该文件已被 `.gitignore` 忽略）
-- 分发时只需复制编译产物（`duckdb` CLI 或 `.duckdb_extension` 文件）
 
 ## 16. 扩展分发方案
 
@@ -1398,7 +1322,7 @@ apfs-extension/                  ← 独立 Git 仓库
 
 ```bash
 # 编译 Release 版
-cd /path/to/duckdb
+cd duckdb-apfs
 make
 
 # 分发这个文件即可（约 42MB，已包含 apfs 扩展）

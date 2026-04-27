@@ -8,7 +8,7 @@
 | Xcode Command Line Tools | 12.0+ | 提供 C++ 编译器和 macOS SDK |
 | CMake | 3.5+ | 构建系统 |
 | Go | 1.21+ | Web UI 后端（可选） |
-| DuckDB 源码 | main 分支 | 扩展编译需要完整源码树 |
+| DuckDB 源码 | main 分支 | 作为 git submodule 引入（out-of-tree 模式） |
 
 ### 安装前置依赖
 
@@ -25,20 +25,28 @@ brew install go
 
 ## 2. 编译 DuckDB + APFS 扩展
 
-### 2.1 配置本地扩展
+### 2.1 获取源码
 
-确保 `extension/extension_config_local.cmake` 包含：
-
-```cmake
-duckdb_extension_load(apfs)
+```bash
+# 克隆仓库（包含 DuckDB 和 extension-ci-tools 子模块）
+git clone --recurse-submodules https://github.com/<your-username>/duckdb-apfs.git
+cd duckdb-apfs
 ```
 
-> **注意**：该文件被 `.gitignore` 忽略，不会被提交到 Git，需要手动创建。
+项目使用 Out-of-tree 模式，扩展注册通过 `extension_config.cmake` 完成：
+
+```cmake
+# extension_config.cmake（已包含在仓库中，无需手动创建）
+duckdb_extension_load(apfs
+    SOURCE_DIR ${CMAKE_CURRENT_LIST_DIR}
+    LOAD_TESTS
+)
+```
 
 ### 2.2 编译
 
 ```bash
-cd /path/to/duckdb
+cd duckdb-apfs
 
 # Release 版本（推荐！搜索性能比 Debug 快 40-80 倍）
 make
@@ -46,11 +54,8 @@ make
 # Debug 版本（仅用于开发调试 C++ 扩展代码）
 make debug
 
-# 仅编译 apfs 扩展（加速编译）
-BUILD_EXTENSIONS="apfs" make debug
-
 # 使用 Ninja 加速编译
-GEN=ninja make debug
+GEN=ninja make
 ```
 
 ### 2.3 编译产物
@@ -83,23 +88,22 @@ SELECT * FROM duckdb_extensions() WHERE extension_name = 'apfs';
 make (或 make debug)
   │
   ▼
-CMakeLists.txt (根)
-  │── include(extension/extension_build_tools.cmake)    ← 定义构建宏
-  │── add_subdirectory(extension)
+Makefile
+  │── include extension-ci-tools/makefiles/duckdb_extension.Makefile
   │       │
   │       ▼
-  │   extension_build_tools.cmake
-  │       │── include(extension_config_local.cmake)
-  │       │       └── duckdb_extension_load(apfs)       ← 注册 apfs 扩展
-  │       │               └── register_extension(apfs, extension/apfs/, ...)
+  │   cmake -S duckdb/ -B build/release/
   │       │
-  │       └── add_subdirectory(extension/apfs)          ← 构建 apfs 源码
-  │               │
-  │               ▼
-  │           extension/apfs/CMakeLists.txt
-  │               ├── build_static_extension(apfs ...)  → apfs_extension.a（静态链入 CLI）
-  │               ├── build_loadable_extension(apfs ...) → apfs.duckdb_extension（动态加载）
-  │               └── target_link_libraries(CoreFoundation, CoreServices)  ← macOS only
+  │       ├── 读取 extension_config.cmake
+  │       │       └── duckdb_extension_load(apfs SOURCE_DIR ...)  ← 注册 apfs 扩展
+  │       │
+  │       ├── 加载 CMakeLists.txt (根目录)
+  │       │       ├── build_static_extension(apfs ...)  → apfs_extension.a
+  │       │       ├── build_loadable_extension(apfs ...) → apfs.duckdb_extension
+  │       │       └── target_link_libraries(CoreFoundation, CoreServices)  ← macOS only
+  │       │
+  │       ▼
+  │   cmake --build build/release/
   │
   ▼
 build/release/duckdb                                     ← CLI 二进制（内含 apfs 扩展）
@@ -109,12 +113,14 @@ build/release/extension/apfs/apfs.duckdb_extension       ← 可动态加载的�
 ### 3.2 扩展 CMakeLists.txt 详解
 
 ```cmake
-# extension/apfs/CMakeLists.txt
+# CMakeLists.txt (项目根目录)
 
-set(EXTENSION_FILES
-    apfs_extension.cpp          # 扩展入口 + 函数注册
-    apfs_fts_scanner.cpp        # fts(3) 目录遍历引擎
-    apfs_spotlight_scanner.cpp) # Spotlight MDQuery 引擎
+set(EXTENSION_SOURCES
+    src/apfs_extension.cpp          # 扩展入口 + 函数注册
+    src/apfs_fts_scanner.cpp        # fts(3) 目录遍历引擎
+    src/apfs_spotlight_scanner.cpp   # Spotlight MDQuery 引擎
+    src/apfs_has_changes.cpp        # 变更检测标量函数
+    src/apfs_utils.cpp)             # 工具函数（UTF-8、权限、扩展名）
 
 # 构建静态库 → 链接进 duckdb CLI 二进制
 build_static_extension(apfs ${EXTENSION_FILES})
@@ -175,16 +181,22 @@ public:
 
 ```cpp
 static void LoadInternal(ExtensionLoader &loader) {
+    // apfs_scan: 两个重载，支持 since 命名参数
     TableFunctionSet scan_set("apfs_scan");
-    scan_set.AddFunction(TableFunction("apfs_scan", {VARCHAR},
-        ApfsScanFunction, ApfsScanBindOneArg, ApfsScanInit));
-    scan_set.AddFunction(TableFunction("apfs_scan", {VARCHAR, VARCHAR},
-        ApfsScanFunction, ApfsScanBindTwoArgs, ApfsScanInit));
+    TableFunction scan_one_arg("apfs_scan", {VARCHAR}, ...);
+    scan_one_arg.named_parameters["since"] = LogicalType::TIMESTAMP;
+    scan_set.AddFunction(scan_one_arg);
+    TableFunction scan_two_args("apfs_scan", {VARCHAR, VARCHAR}, ...);
+    scan_two_args.named_parameters["since"] = LogicalType::TIMESTAMP;
+    scan_set.AddFunction(scan_two_args);
     loader.RegisterFunction(scan_set);
 
-    TableFunction search_func("apfs_search", {VARCHAR},
-        ApfsSearchFunction, ApfsSearchBindWrapper, ApfsSearchInit);
+    // apfs_search: 关键词搜索
+    TableFunction search_func("apfs_search", {VARCHAR}, ...);
     loader.RegisterFunction(search_func);
+
+    // apfs_has_changes: 变更检测标量函数
+    loader.RegisterFunction(CreateApfsHasChangesFunction());
 }
 ```
 
@@ -209,7 +221,7 @@ static void LoadInternal(ExtensionLoader &loader) {
          ├── dlopen() 加载 .duckdb_extension 共享库
          ├── dlsym("apfs_duckdb_cpp_init") 查找入口函数
          ├── 版本校验 + 签名校验
-         └── 调用入口函数 → 注册 apfs_scan/apfs_search
+         └── 调用入口函数 → 注册 apfs_scan/apfs_search/apfs_has_changes
 ```
 
 ## 5. 扩展分发方式
@@ -248,11 +260,13 @@ SELECT * FROM apfs_search('test') LIMIT 5;
 
 ### 5.3 方式三：Web UI 一体化分发
 
+> **注意**：Web UI 是独立项目，不包含在本扩展仓库中。
+
 只需两个文件：
 
 ```bash
 # 1. Go 编译的 Web UI 二进制（已嵌入前端 HTML）
-cd apfs/ui/go-server && go build -o apfs-scanner .
+# 从 Web UI 项目编译获取 apfs-scanner 二进制
 
 # 2. 带 apfs 扩展的 DuckDB CLI
 cp build/release/duckdb /target/
@@ -299,11 +313,7 @@ SELECT * FROM apfs_search('test') LIMIT 5;
 
 ### 6.3 通过 Go 服务使用
 
-```bash
-cd apfs/ui/go-server
-go build -o apfs-scanner .
-./apfs-scanner  # 自动检测 DuckDB 二进制（优先 release）
-```
+> **注意**：Web UI 是独立项目，不包含在本扩展仓库中。
 
 Go 服务通过 `os/exec` 调用 DuckDB CLI 子进程执行查询，自动检测 apfs 扩展是否可用。
 
@@ -333,14 +343,17 @@ SELECT * FROM apfs_search('keyword');
 # 编译 debug 版本
 make debug
 
-# 运行全部 apfs 测试
+# 运行全部 apfs 测试（8 个测试文件）
+make test_debug
+
+# 或直接运行
 build/debug/test/unittest "test/sql/apfs/*"
 
 # 运行单个测试
 build/debug/test/unittest "test/sql/apfs/test_apfs_scan_fts.test"
 
-# Go 服务测试
-cd apfs/ui/go-server && go test -v -timeout 300s
+# Release 版本测试
+make test
 ```
 
 ## 9. 常见问题

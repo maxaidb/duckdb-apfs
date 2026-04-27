@@ -6,6 +6,8 @@
 
 - **apfs_scan(path, mode)** — 全量扫描指定目录，返回所有文件元数据（路径、名称、大小、类型、时间、权限等 11 列）
 - **apfs_search(keyword)** — 基于 Spotlight 索引的快速文件名搜索，秒级返回百万文件
+- **apfs_has_changes(path, since)** — 轻量变更检测，基于 Spotlight 索引检测目录内是否有文件变更
+- **增量扫描** — `apfs_scan` 支持 `since` 参数，只返回指定时间后变更的文件
 - **双引擎扫描** — Spotlight 模式（秒级，利用 macOS 索引）+ fts 模式（精确，遍历目录树）
 - **DuckDB SQL 分析** — 利用列式存储和向量化引擎，对文件系统数据进行排序、过滤、聚合等任意分析
 - **Web UI** — 深色主题搜索界面，支持即时搜索、类型过滤、列排序
@@ -18,10 +20,9 @@
 ### 1. 编译扩展
 
 ```bash
-cd /path/to/duckdb
-
-# 确保 extension/extension_config_local.cmake 包含：
-# duckdb_extension_load(apfs)
+# 克隆仓库（包含 DuckDB 子模块）
+git clone --recurse-submodules https://github.com/<your-username>/duckdb-apfs.git
+cd duckdb-apfs
 
 # Release 版本（推荐，搜索性能比 Debug 快 40-80 倍）
 make
@@ -62,11 +63,13 @@ ORDER BY total_gb DESC
 LIMIT 20;
 ```
 
-### 3. 启动 Web UI（Go 版本，推荐）
+### 3. 启动 Web UI（Go 版本，可选）
+
+> **注意**：Web UI 是一个独立项目，不包含在本扩展仓库中。以下为使用说明。
 
 ```bash
 # 编译 Go 服务（单个二进制，无外部依赖）
-cd apfs/ui/go-server
+cd /path/to/apfs-web-ui
 go build -o apfs-scanner .
 
 # 启动（自动检测 duckdb 二进制：release > debug > system）
@@ -119,10 +122,12 @@ LOAD '/path/to/apfs.duckdb_extension';
 
 ### 方式三：Web UI 一体化分发
 
+> **注意**：Web UI 是独立项目，需单独获取 apfs-scanner 二进制。
+
 只需两个文件即可在任何 macOS 上运行：
 
 ```bash
-cp apfs/ui/go-server/apfs-scanner /target/
+cp /path/to/apfs-scanner /target/
 cp build/release/duckdb /target/
 ./apfs-scanner -duckdb ./duckdb -addr :8999
 ```
@@ -200,33 +205,38 @@ ORDER BY modified_at DESC;
 | `apfs_search()` | 无需额外权限 |
 | `apfs_scan(path, 'spotlight')` | 无需额外权限 |
 | `apfs_scan(path, 'fts')` | 需要 Full Disk Access（扫描受保护目录时） |
+| `apfs_has_changes()` | 无需额外权限 |
 
 授权步骤：系统设置 → 隐私与安全性 → 完全磁盘访问权限 → 添加终端应用
 
 ## 项目结构
 
 ```
-duckdb/
-├── extension/apfs/              ← C++ 扩展代码（DuckDB 编译时链接）
-│   ├── CMakeLists.txt
-│   ├── apfs_extension.cpp       # 扩展入口 + 函数注册
-│   ├── apfs_fts_scanner.cpp     # fts(3) 目录遍历引擎
-│   ├── apfs_spotlight_scanner.cpp # Spotlight MDQuery 引擎
-│   └── include/                 # 头文件
-├── test/sql/apfs/               ← sqllogictest 测试文件
-└── apfs/                        ← 独立辅助项目（不参与扩展编译）
-    ├── docs/                    # 文档
-    └── ui/go-server/            # Go Web UI + 嵌入式前端
+duckdb-apfs/
+├── src/                              ← C++ 扩展源码
+│   ├── apfs_extension.cpp            # 扩展入口 + 函数注册
+│   ├── apfs_fts_scanner.cpp          # fts(3) 目录遍历引擎
+│   ├── apfs_spotlight_scanner.cpp    # Spotlight MDQuery 引擎 + apfs_search
+│   ├── apfs_has_changes.cpp          # 变更检测标量函数
+│   ├── apfs_utils.cpp                # 工具函数（UTF-8、权限、扩展名）
+│   └── include/                      # 头文件
+├── test/sql/apfs/                    ← 8 个 sqllogictest 测试文件
+├── docs/                             # 文档
+├── duckdb/                           ← DuckDB 源码（git submodule）
+├── extension-ci-tools/               ← CI 工具链（git submodule）
+├── CMakeLists.txt                    # 扩展构建配置
+├── Makefile                          # 快捷编译命令
+└── extension_config.cmake            # DuckDB 扩展注册
 ```
 
-> **注意**：当前为 in-tree 开发模式（C++ 代码在 DuckDB 仓库内）。后续计划迁移为 out-of-tree 独立仓库（基于 [duckdb/extension-template](https://github.com/duckdb/extension-template)），使扩展可独立编译和分发。详见 [设计文档 §15](design.md#15-项目结构与仓库规划)。
+> 项目已采用 Out-of-tree 独立仓库模式（基于 [duckdb/extension-template](https://github.com/duckdb/extension-template)），扩展可独立编译和分发。详见 [设计文档 §15](design.md#15-项目结构与仓库规划)。
 
 ## 插件工作原理
 
 ### 编译时
 
 ```
-extension/apfs/*.cpp
+src/*.cpp
     │
     ├── build_static_extension(apfs)  → apfs_extension.a → 链入 duckdb CLI
     │

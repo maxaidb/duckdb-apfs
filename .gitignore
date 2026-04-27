@@ -5,3 +5,6 @@ cmake-build-release
 .DS_Store
 *.swp
 *.swo
+article
+duckdb_unittest_tempdir
+.cache
